@@ -30,6 +30,15 @@
             padding: 12px; background: var(--field); border-radius: 10px; }
   .toggle input { width: 22px; height: 22px; appearance: auto; accent-color: var(--accent); }
   .err { color: var(--danger); font-size: 13px; margin-top: 12px; min-height: 18px; }
+  .ac { position: relative; }
+  .suggest { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; max-height: 280px; overflow-y: auto;
+             background: var(--bg); border: 1px solid var(--field); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+  .suggest[hidden] { display: none; }
+  .opt { padding: 11px 12px; cursor: pointer; border-bottom: 1px solid var(--field); }
+  .opt:last-child { border-bottom: 0; }
+  .opt:active, .opt.active { background: var(--field); }
+  .opt small { color: var(--hint); margin-left: 6px; }
+  .credit { color: var(--hint); font-size: 11px; padding: 6px 12px; }
   #fallback { display: none; width: 100%; margin-top: 20px; padding: 14px; border: 0; border-radius: 10px;
               background: var(--accent); color: var(--accent-text); font-size: 16px; font-weight: 600; }
 </style>
@@ -39,7 +48,10 @@
   <p class="sub">I'll message you when a hotel matches.</p>
 
   <label for="city">City</label>
-  <input id="city" placeholder="e.g. Prague, Paris, Dubai Marina" autocomplete="off">
+  <div class="ac">
+    <input id="city" placeholder="Start typing, e.g. M…" autocomplete="off" autocapitalize="words" spellcheck="false">
+    <div id="suggest" class="suggest" hidden></div>
+  </div>
 
   <div class="row">
     <div><label for="checkIn">Check-in</label><input id="checkIn" type="date"></div>
@@ -84,6 +96,135 @@
 
 <script>
   const tg = window.Telegram?.WebApp;
+
+  // ───────── City autocomplete ─────────
+  // Popular destinations: instant results from the first letter.
+  const CITIES = ("Abu Dhabi|United Arab Emirates;Agra|India;Alanya|Turkey;Albufeira|Portugal;Alicante|Spain;Almaty|Kazakhstan;" +
+    "Amalfi|Italy;Amsterdam|Netherlands;Antalya|Turkey;Antwerp|Belgium;Athens|Greece;Atlanta|United States;Auckland|New Zealand;" +
+    "Baku|Azerbaijan;Bali|Indonesia;Bangkok|Thailand;Barcelona|Spain;Bari|Italy;Basel|Switzerland;Batumi|Georgia;Beijing|China;" +
+    "Beirut|Lebanon;Belgrade|Serbia;Bergen|Norway;Berlin|Germany;Bern|Switzerland;Bilbao|Spain;Bodrum|Turkey;Bologna|Italy;" +
+    "Bordeaux|France;Boston|United States;Bratislava|Slovakia;Bruges|Belgium;Brussels|Belgium;Bucharest|Romania;Budapest|Hungary;" +
+    "Buenos Aires|Argentina;Cairo|Egypt;Calgary|Canada;Cancun|Mexico;Cannes|France;Cape Town|South Africa;Cappadocia|Turkey;" +
+    "Casablanca|Morocco;Catania|Italy;Chiang Mai|Thailand;Chicago|United States;Cologne|Germany;Colombo|Sri Lanka;Como|Italy;" +
+    "Copenhagen|Denmark;Corfu|Greece;Cork|Ireland;Crete|Greece;Dalian|China;Da Nang|Vietnam;Delhi|India;Denver|United States;" +
+    "Doha|Qatar;Dubai|United Arab Emirates;Dublin|Ireland;Dubrovnik|Croatia;Dusseldorf|Germany;Edinburgh|United Kingdom;" +
+    "Eilat|Israel;Florence|Italy;Frankfurt|Germany;Funchal|Portugal;Geneva|Switzerland;Genoa|Italy;Ghent|Belgium;Glasgow|United Kingdom;" +
+    "Goa|India;Gothenburg|Sweden;Granada|Spain;Gyumri|Armenia;Hamburg|Germany;Hanoi|Vietnam;Havana|Cuba;Helsinki|Finland;" +
+    "Ho Chi Minh City|Vietnam;Hong Kong|Hong Kong;Honolulu|United States;Hurghada|Egypt;Ibiza|Spain;Innsbruck|Austria;" +
+    "Interlaken|Switzerland;Istanbul|Turkey;Izmir|Turkey;Jaipur|India;Jakarta|Indonesia;Jeddah|Saudi Arabia;Jerusalem|Israel;" +
+    "Jermuk|Armenia;Johannesburg|South Africa;Kazan|Russia;Kathmandu|Nepal;Kemer|Turkey;Kiev|Ukraine;Krabi|Thailand;Krakow|Poland;" +
+    "Kuala Lumpur|Malaysia;Kutaisi|Georgia;Kyoto|Japan;Lake Bled|Slovenia;Larnaca|Cyprus;Las Vegas|United States;Lausanne|Switzerland;" +
+    "Leipzig|Germany;Lima|Peru;Limassol|Cyprus;Lisbon|Portugal;Liverpool|United Kingdom;Ljubljana|Slovenia;London|United Kingdom;" +
+    "Los Angeles|United States;Lucerne|Switzerland;Luxembourg|Luxembourg;Lyon|France;Macau|Macau;Madeira|Portugal;Madrid|Spain;" +
+    "Malaga|Spain;Male|Maldives;Mallorca|Spain;Malta|Malta;Manchester|United Kingdom;Manila|Philippines;Marbella|Spain;" +
+    "Marrakech|Morocco;Marseille|France;Melbourne|Australia;Mexico City|Mexico;Miami|United States;Milan|Italy;Minsk|Belarus;" +
+    "Monaco|Monaco;Montenegro|Montenegro;Montreal|Canada;Moscow|Russia;Mumbai|India;Munich|Germany;Muscat|Oman;Mykonos|Greece;" +
+    "Naples|Italy;Nha Trang|Vietnam;Nice|France;Nicosia|Cyprus;New York|United States;Orlando|United States;Osaka|Japan;Oslo|Norway;" +
+    "Paphos|Cyprus;Paris|France;Pattaya|Thailand;Phuket|Thailand;Pisa|Italy;Porto|Portugal;Prague|Czech Republic;Punta Cana|Dominican Republic;" +
+    "Reykjavik|Iceland;Rhodes|Greece;Riga|Latvia;Rimini|Italy;Rio de Janeiro|Brazil;Riyadh|Saudi Arabia;Rome|Italy;Rotterdam|Netherlands;" +
+    "Saint Petersburg|Russia;Salzburg|Austria;San Diego|United States;San Francisco|United States;Santorini|Greece;Sarajevo|Bosnia and Herzegovina;" +
+    "Seattle|United States;Seoul|South Korea;Seville|Spain;Sevan|Armenia;Shanghai|China;Sharm El Sheikh|Egypt;Singapore|Singapore;" +
+    "Sochi|Russia;Sofia|Bulgaria;Split|Croatia;Stockholm|Sweden;Strasbourg|France;Stuttgart|Germany;Sydney|Australia;Taipei|Taiwan;" +
+    "Tallinn|Estonia;Tashkent|Uzbekistan;Tbilisi|Georgia;Tel Aviv|Israel;Tenerife|Spain;Thessaloniki|Greece;Tirana|Albania;Tokyo|Japan;" +
+    "Toronto|Canada;Toulouse|France;Turin|Italy;Valencia|Spain;Vancouver|Canada;Venice|Italy;Verona|Italy;Vienna|Austria;" +
+    "Vilnius|Lithuania;Warsaw|Poland;Washington|United States;Yerevan|Armenia;Zagreb|Croatia;Zakynthos|Greece;Zanzibar|Tanzania;" +
+    "Zermatt|Switzerland;Zurich|Switzerland;Dilijan|Armenia;Tsaghkadzor|Armenia;Bakuriani|Georgia;Gudauri|Georgia;Borjomi|Georgia;" +
+    "Antalya Lara|Turkey;Belek|Turkey;Side|Turkey;Fethiye|Turkey;Marmaris|Turkey;Kusadasi|Turkey;Trabzon|Turkey")
+    .split(";").map(x => { const [name, country] = x.split("|"); return { name, country }; });
+
+  const norm = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+  const cityInput = document.getElementById("city");
+  const box = document.getElementById("suggest");
+  let reqId = 0, debounce = 0, activeIndex = -1, shown = [];
+
+  function hideSuggest() { box.hidden = true; activeIndex = -1; }
+
+  function renderSuggest(list, credit) {
+    shown = list;
+    activeIndex = -1;
+    box.replaceChildren();
+    if (!list.length) { hideSuggest(); return; }
+
+    list.forEach(c => {
+      const row = document.createElement("div");
+      row.className = "opt";
+      row.append(c.name);
+      const extra = [c.region, c.country].filter(Boolean).join(", ");
+      if (extra) { const sm = document.createElement("small"); sm.textContent = extra; row.append(sm); }
+      row.addEventListener("pointerdown", e => e.preventDefault()); // keep focus so blur doesn't close first
+      row.addEventListener("click", () => pickCity(c));
+      box.append(row);
+    });
+
+    if (credit) {
+      const cr = document.createElement("div");
+      cr.className = "credit";
+      cr.textContent = "City search by Open-Meteo.com";
+      box.append(cr);
+    }
+    box.hidden = false;
+  }
+
+  function pickCity(c) {
+    cityInput.value = c.country ? `${c.name}, ${c.country}` : c.name;
+    hideSuggest();
+    cityInput.blur();
+    tg?.HapticFeedback?.selectionChanged();
+  }
+
+  async function searchWorld(text, local, id) {
+    try {
+      const url = "https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&name=" + encodeURIComponent(text);
+      const res = await fetch(url);
+      const json = await res.json();
+      if (id !== reqId) return; // user kept typing
+
+      const seen = new Set(local.map(c => norm(c.name + "|" + c.country)));
+      const world = (json.results || [])
+        .filter(r => (r.feature_code || "").startsWith("PPL"))   // populated places only
+        .sort((a, b) => (b.population || 0) - (a.population || 0))
+        .map(r => ({ name: r.name, country: r.country || "", region: r.admin1 && r.admin1 !== r.name ? r.admin1 : "" }))
+        .filter(c => { const k = norm(c.name + "|" + c.country); if (seen.has(k)) return false; seen.add(k); return true; });
+
+      if (world.length) renderSuggest(local.concat(world).slice(0, 10), true);
+    } catch { /* offline or blocked: keep the local list */ }
+  }
+
+  cityInput.addEventListener("input", () => {
+    clearTimeout(debounce);
+    const id = ++reqId;
+    const text = cityInput.value.trim();
+    const q = norm(text);
+    if (!q) { hideSuggest(); return; }
+
+    const local = CITIES
+      .filter(c => norm(c.name).startsWith(q) || norm(c.name).split(/[\s-]/).some(w => w.startsWith(q)))
+      .sort((a, b) => (norm(a.name).startsWith(q) ? 0 : 1) - (norm(b.name).startsWith(q) ? 0 : 1) || a.name.localeCompare(b.name))
+      .slice(0, 8);
+    renderSuggest(local, false);
+
+    const firstWord = text.split(",")[0].trim();
+    if (firstWord.length >= 3) debounce = setTimeout(() => searchWorld(firstWord, local, id), 250);
+  });
+
+  cityInput.addEventListener("keydown", e => {
+    if (box.hidden || !shown.length) return;
+    const rows = box.querySelectorAll(".opt");
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      activeIndex = (activeIndex + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+      rows.forEach((r, i) => r.classList.toggle("active", i === activeIndex));
+    } else if (e.key === "Enter" && activeIndex >= 0) {
+      e.preventDefault();
+      pickCity(shown[activeIndex]);
+    } else if (e.key === "Escape") {
+      hideSuggest();
+    }
+  });
+
+  cityInput.addEventListener("focus", () => { if (cityInput.value.trim()) cityInput.dispatchEvent(new Event("input")); });
+  cityInput.addEventListener("blur", () => setTimeout(hideSuggest, 150));
+
   const $ = id => document.getElementById(id);
   const iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
