@@ -81,14 +81,6 @@
     </div>
   </div>
 
-  <label for="sites">Booking sites</label>
-  <select id="sites">
-    <option value="any">Any site (best price)</option>
-    <option value="booking+agoda">Booking.com + Agoda</option>
-    <option value="booking">Booking.com only</option>
-    <option value="agoda">Agoda only</option>
-  </select>
-
   <div class="toggle"><span>Free cancellation only</span><input id="freeCancellation" type="checkbox"></div>
 
   <div class="err" id="err"></div>
@@ -252,7 +244,7 @@
       maxPrice: num("maxPrice"),
       minStars: num("minStars"),
       minRating: num("minRating"),
-      sites: $("sites").value,
+      sites: "any",
       freeCancellation: $("freeCancellation").checked
     };
 
